@@ -1,12 +1,10 @@
 package goconfig
 
 import (
-    "os"
-    "path/filepath"
-    "testing"
-    "strings"
-
-    "github.com/shkmv/goconfig/sources"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
 )
 
 type TestConfig struct {
@@ -18,9 +16,9 @@ type TestConfig struct {
 }
 
 func TestLoadConfigFromEnv(t *testing.T) {
-	os.Setenv("APP_DB_HOST", "localhost")
-	os.Setenv("APP_DB_PORT", "5432")
-	os.Setenv("APP_PORT", "3000")
+	t.Setenv("APP_DB_HOST", "localhost")
+	t.Setenv("APP_DB_PORT", "5432")
+	t.Setenv("APP_PORT", "3000")
 
 	cfg, err := Load[TestConfig](WithEnv("APP_"))
 	if err != nil {
@@ -41,7 +39,7 @@ func TestLoadConfigFromEnv(t *testing.T) {
 }
 
 func TestLoadConfigWithInvalidTypes(t *testing.T) {
-	os.Setenv("APP_PORT", "not_a_number")
+	t.Setenv("APP_PORT", "not_a_number")
 
 	_, err := Load[TestConfig](WithEnv("APP_"))
 
@@ -51,9 +49,9 @@ func TestLoadConfigWithInvalidTypes(t *testing.T) {
 }
 
 func TestLoadConfigWithEmptyValues(t *testing.T) {
-	os.Unsetenv("APP_DB_HOST")
-	os.Unsetenv("APP_DB_PORT")
-	os.Unsetenv("APP_PORT")
+	unsetEnv(t, "APP_DB_HOST")
+	unsetEnv(t, "APP_DB_PORT")
+	unsetEnv(t, "APP_PORT")
 
 	cfg, err := Load[TestConfig](WithEnv("APP_"))
 	if err != nil {
@@ -85,12 +83,12 @@ func TestLoadConfigWithDifferentTypes(t *testing.T) {
 		} `config:"nested"`
 	}
 
-	os.Setenv("APP_STRING", "test-string")
-	os.Setenv("APP_INT", "42")
-	os.Setenv("APP_FLOAT", "3.14159")
-	os.Setenv("APP_BOOL", "true")
-	os.Setenv("APP_NESTED_VALUE1", "nested-value")
-	os.Setenv("APP_NESTED_VALUE2", "123")
+	t.Setenv("APP_STRING", "test-string")
+	t.Setenv("APP_INT", "42")
+	t.Setenv("APP_FLOAT", "3.14159")
+	t.Setenv("APP_BOOL", "true")
+	t.Setenv("APP_NESTED_VALUE1", "nested-value")
+	t.Setenv("APP_NESTED_VALUE2", "123")
 
 	cfg, err := Load[ComplexConfig](WithEnv("APP_"))
 	if err != nil {
@@ -120,13 +118,6 @@ func TestLoadConfigWithDifferentTypes(t *testing.T) {
 	if cfg.Nested.Value2 != 123 {
 		t.Errorf("Expected Nested.Value2 to be 123, got %d", cfg.Nested.Value2)
 	}
-
-	os.Unsetenv("APP_STRING")
-	os.Unsetenv("APP_INT")
-	os.Unsetenv("APP_FLOAT")
-	os.Unsetenv("APP_BOOL")
-	os.Unsetenv("APP_NESTED_VALUE1")
-	os.Unsetenv("APP_NESTED_VALUE2")
 }
 
 func TestLoadConfigWithBooleanValues(t *testing.T) {
@@ -141,35 +132,17 @@ func TestLoadConfigWithBooleanValues(t *testing.T) {
 		} `config:"bool"`
 	}
 
-	os.Setenv("APP_BOOL_TRUE1", "true")
-	os.Setenv("APP_BOOL_TRUE2", "1")
-	os.Setenv("APP_BOOL_TRUE3", "yes")
-	os.Setenv("APP_BOOL_FALSE1", "false")
-	os.Setenv("APP_BOOL_FALSE2", "0")
-	os.Setenv("APP_BOOL_FALSE3", "no")
-
-	t.Logf("APP_BOOL_TRUE1: %s", os.Getenv("APP_BOOL_TRUE1"))
-	t.Logf("APP_BOOL_TRUE2: %s", os.Getenv("APP_BOOL_TRUE2"))
-	t.Logf("APP_BOOL_TRUE3: %s", os.Getenv("APP_BOOL_TRUE3"))
-
-	envSrc := sources.NewEnvSource("APP_")
-	envData, err := envSrc.Load()
-	if err != nil {
-		t.Fatalf("Failed to load from env source: %v", err)
-	}
-	t.Logf("Env data: %#v", envData)
+	t.Setenv("APP_BOOL_TRUE1", "true")
+	t.Setenv("APP_BOOL_TRUE2", "1")
+	t.Setenv("APP_BOOL_TRUE3", "yes")
+	t.Setenv("APP_BOOL_FALSE1", "false")
+	t.Setenv("APP_BOOL_FALSE2", "0")
+	t.Setenv("APP_BOOL_FALSE3", "no")
 
 	cfg, err := Load[BoolConfig](WithEnv("APP_"))
 	if err != nil {
 		t.Fatalf("Failed to load config: %v", err)
 	}
-
-	t.Logf("Bool.True1: %v", cfg.Bool.True1)
-	t.Logf("Bool.True2: %v", cfg.Bool.True2)
-	t.Logf("Bool.True3: %v", cfg.Bool.True3)
-	t.Logf("Bool.False1: %v", cfg.Bool.False1)
-	t.Logf("Bool.False2: %v", cfg.Bool.False2)
-	t.Logf("Bool.False3: %v", cfg.Bool.False3)
 
 	if !cfg.Bool.True1 {
 		t.Errorf("Expected Bool.True1 to be true, got %v", cfg.Bool.True1)
@@ -189,13 +162,6 @@ func TestLoadConfigWithBooleanValues(t *testing.T) {
 	if cfg.Bool.False3 {
 		t.Errorf("Expected Bool.False3 to be false, got %v", cfg.Bool.False3)
 	}
-
-	os.Unsetenv("APP_BOOL_TRUE1")
-	os.Unsetenv("APP_BOOL_TRUE2")
-	os.Unsetenv("APP_BOOL_TRUE3")
-	os.Unsetenv("APP_BOOL_FALSE1")
-	os.Unsetenv("APP_BOOL_FALSE2")
-	os.Unsetenv("APP_BOOL_FALSE3")
 }
 
 func TestLoadConfigFromYAML(t *testing.T) {
@@ -325,114 +291,112 @@ this is not valid YAML
 }
 
 func TestLoadConfigFromDotEnv(t *testing.T) {
-    type EnvCfg struct {
-        DB struct {
-            Host string `config:"host"`
-            Port int    `config:"port"`
-        } `config:"db"`
-        Port int `config:"port"`
-    }
+	type EnvCfg struct {
+		DB struct {
+			Host string `config:"host"`
+			Port int    `config:"port"`
+		} `config:"db"`
+		Port int `config:"port"`
+	}
 
-    tempDir := t.TempDir()
-    envPath := filepath.Join(tempDir, ".env")
-    content := `
+	tempDir := t.TempDir()
+	envPath := filepath.Join(tempDir, ".env")
+	content := `
 # Comment
 DB_HOST=dotenv-host
 DB_PORT=6543 # inline comment
 PORT="8080"
 export UNUSED=1
 `
-    if err := os.WriteFile(envPath, []byte(content), 0644); err != nil {
-        t.Fatalf("Failed to write dotenv file: %v", err)
-    }
+	if err := os.WriteFile(envPath, []byte(content), 0644); err != nil {
+		t.Fatalf("Failed to write dotenv file: %v", err)
+	}
 
-    cfg, err := Load[EnvCfg](WithDotEnv(envPath))
-    if err != nil {
-        t.Fatalf("Failed to load config from .env: %v", err)
-    }
+	cfg, err := Load[EnvCfg](WithDotEnv(envPath))
+	if err != nil {
+		t.Fatalf("Failed to load config from .env: %v", err)
+	}
 
-    if cfg.DB.Host != "dotenv-host" {
-        t.Errorf("Expected DB.Host to be 'dotenv-host', got '%s'", cfg.DB.Host)
-    }
-    if cfg.DB.Port != 6543 {
-        t.Errorf("Expected DB.Port to be 6543, got %d", cfg.DB.Port)
-    }
-    if cfg.Port != 8080 {
-        t.Errorf("Expected Port to be 8080, got %d", cfg.Port)
-    }
+	if cfg.DB.Host != "dotenv-host" {
+		t.Errorf("Expected DB.Host to be 'dotenv-host', got '%s'", cfg.DB.Host)
+	}
+	if cfg.DB.Port != 6543 {
+		t.Errorf("Expected DB.Port to be 6543, got %d", cfg.DB.Port)
+	}
+	if cfg.Port != 8080 {
+		t.Errorf("Expected Port to be 8080, got %d", cfg.Port)
+	}
 }
 
 func TestLoadConfigFromDotEnvAndEnvMerge(t *testing.T) {
-    type EnvCfg struct {
-        DB struct {
-            Host string `config:"host"`
-            Port int    `config:"port"`
-        } `config:"db"`
-        Port int `config:"port"`
-    }
+	type EnvCfg struct {
+		DB struct {
+			Host string `config:"host"`
+			Port int    `config:"port"`
+		} `config:"db"`
+		Port int `config:"port"`
+	}
 
-    tempDir := t.TempDir()
-    envPath := filepath.Join(tempDir, ".env")
-    content := `
+	tempDir := t.TempDir()
+	envPath := filepath.Join(tempDir, ".env")
+	content := `
 DB_HOST=dotenv-host
 DB_PORT=6543
 PORT=8080
 `
-    if err := os.WriteFile(envPath, []byte(content), 0644); err != nil {
-        t.Fatalf("Failed to write dotenv file: %v", err)
-    }
+	if err := os.WriteFile(envPath, []byte(content), 0644); err != nil {
+		t.Fatalf("Failed to write dotenv file: %v", err)
+	}
 
-    os.Setenv("APP_DB_HOST", "env-host")
-    os.Setenv("APP_PORT", "9090")
+	unsetEnv(t, "APP_DB_PORT")
+	t.Setenv("APP_DB_HOST", "env-host")
+	t.Setenv("APP_PORT", "9090")
 
-    cfg, err := Load[EnvCfg](WithDotEnv(envPath), WithEnv("APP_"))
-    if err != nil {
-        t.Fatalf("Failed to load config from .env + env: %v", err)
-    }
+	cfg, err := Load[EnvCfg](WithDotEnv(envPath), WithEnv("APP_"))
+	if err != nil {
+		t.Fatalf("Failed to load config from .env + env: %v", err)
+	}
 
-    // Env should override dotenv where overlapping
-    if cfg.DB.Host != "env-host" {
-        t.Errorf("Expected DB.Host to be 'env-host', got '%s'", cfg.DB.Host)
-    }
-    if cfg.DB.Port != 6543 {
-        t.Errorf("Expected DB.Port to be 6543, got %d", cfg.DB.Port)
-    }
-    if cfg.Port != 9090 {
-        t.Errorf("Expected Port to be 9090, got %d", cfg.Port)
-    }
-
-    os.Unsetenv("APP_DB_HOST")
-    os.Unsetenv("APP_PORT")
+	// Env should override dotenv where overlapping
+	if cfg.DB.Host != "env-host" {
+		t.Errorf("Expected DB.Host to be 'env-host', got '%s'", cfg.DB.Host)
+	}
+	if cfg.DB.Port != 6543 {
+		t.Errorf("Expected DB.Port to be 6543, got %d", cfg.DB.Port)
+	}
+	if cfg.Port != 9090 {
+		t.Errorf("Expected Port to be 9090, got %d", cfg.Port)
+	}
 }
 
 func TestMaskedJSONRedactsSecrets(t *testing.T) {
-    type S struct {
-        DB struct {
-            Host string `config:"host"`
-            Pass string `config:"pass" secret:"true"`
-        } `config:"db"`
-        Token string `config:"token" secret:"true"`
-        Port  int    `config:"port"`
-    }
-    cfg := S{}
-    cfg.DB.Host = "localhost"
-    cfg.DB.Pass = "super-secret"
-    cfg.Token = "tkn"
-    cfg.Port = 8080
+	type S struct {
+		DB struct {
+			Host string `config:"host"`
+			Pass string `config:"pass" secret:"true"`
+		} `config:"db"`
+		Token string `config:"token" secret:"true"`
+		Port  int    `config:"port"`
+	}
+	cfg := S{}
+	cfg.DB.Host = "localhost"
+	cfg.DB.Pass = "super-secret"
+	cfg.Token = "tkn"
+	cfg.Port = 8080
 
-    masked, err := MaskedJSON(cfg)
-    if err != nil {
-        t.Fatalf("MaskedJSON failed: %v", err)
-    }
-    if strings.Contains(masked, "super-secret") || strings.Contains(masked, "tkn") {
-        t.Errorf("MaskedJSON leaked secret values: %s", masked)
-    }
-    if !strings.Contains(masked, "\"***\"") {
-        t.Errorf("MaskedJSON does not contain masked placeholders: %s", masked)
-    }
-    if !strings.Contains(masked, "localhost") || !strings.Contains(masked, "8080") {
-        t.Errorf("MaskedJSON missing non-secret fields: %s", masked)
-    }
+	masked, err := MaskedJSON(cfg)
+	if err != nil {
+		t.Fatalf("MaskedJSON failed: %v", err)
+	}
+	if strings.Contains(masked, "super-secret") || strings.Contains(masked, "tkn") {
+		t.Errorf("MaskedJSON leaked secret values: %s", masked)
+	}
+	if !strings.Contains(masked, "\"***\"") {
+		t.Errorf("MaskedJSON does not contain masked placeholders: %s", masked)
+	}
+	if !strings.Contains(masked, "localhost") || !strings.Contains(masked, "8080") {
+		t.Errorf("MaskedJSON missing non-secret fields: %s", masked)
+	}
 }
 
 func TestLoadConfigFromMultipleSources(t *testing.T) {
@@ -448,8 +412,9 @@ db:
 		t.Fatalf("Failed to create test YAML file: %v", err)
 	}
 
-	os.Setenv("APP_DB_PORT", "5432")
-	os.Setenv("APP_PORT", "3000")
+	unsetEnv(t, "APP_DB_HOST")
+	t.Setenv("APP_DB_PORT", "5432")
+	t.Setenv("APP_PORT", "3000")
 
 	cfg, err := Load[TestConfig](
 		WithFile(tempFile),
@@ -470,9 +435,6 @@ db:
 	if cfg.Port != 3000 {
 		t.Errorf("Expected Port to be 3000, got %d", cfg.Port)
 	}
-
-	os.Unsetenv("APP_DB_PORT")
-	os.Unsetenv("APP_PORT")
 }
 
 func TestLoadConfigWithOverridingValues(t *testing.T) {
@@ -490,8 +452,8 @@ port: 3000
 		t.Fatalf("Failed to create test YAML file: %v", err)
 	}
 
-	os.Setenv("APP_DB_HOST", "env-host")
-	os.Setenv("APP_PORT", "4000")
+	t.Setenv("APP_DB_HOST", "env-host")
+	t.Setenv("APP_PORT", "4000")
 
 	cfg, err := Load[TestConfig](
 		WithFile(tempFile),
@@ -512,49 +474,124 @@ port: 3000
 	if cfg.Port != 4000 {
 		t.Errorf("Expected Port to be 4000, got %d", cfg.Port)
 	}
-
-	os.Unsetenv("APP_DB_HOST")
-	os.Unsetenv("APP_PORT")
 }
 
 func TestRequiredFieldsMissing(t *testing.T) {
-    type ReqConfig struct {
-        DB struct {
-            Host string `config:"host" required:"true"`
-        } `config:"db"`
-        Port int `config:"port" required:"true"`
-    }
+	type ReqConfig struct {
+		DB struct {
+			Host string `config:"host" required:"true"`
+		} `config:"db"`
+		Port int `config:"port" required:"true"`
+	}
 
-    // Ensure env is clean
-    os.Unsetenv("APP_DB_HOST")
-    os.Unsetenv("APP_PORT")
+	// Ensure env is clean
+	unsetEnv(t, "APP_DB_HOST")
+	unsetEnv(t, "APP_PORT")
 
-    _, err := Load[ReqConfig](WithEnv("APP_"))
-    if err == nil {
-        t.Error("Expected error for missing required fields, got nil")
-    }
+	_, err := Load[ReqConfig](WithEnv("APP_"))
+	if err == nil {
+		t.Error("Expected error for missing required fields, got nil")
+	}
 }
 
 func TestRequiredFieldsPresent(t *testing.T) {
-    type ReqConfig struct {
-        DB struct {
-            Host string `config:"host" required:"true"`
-        } `config:"db"`
-        Port int `config:"port" required:"true"`
-    }
+	type ReqConfig struct {
+		DB struct {
+			Host string `config:"host" required:"true"`
+		} `config:"db"`
+		Port int `config:"port" required:"true"`
+	}
 
-    os.Setenv("APP_DB_HOST", "localhost")
-    os.Setenv("APP_PORT", "3000")
+	t.Setenv("APP_DB_HOST", "localhost")
+	t.Setenv("APP_PORT", "3000")
 
-    cfg, err := Load[ReqConfig](WithEnv("APP_"))
-    if err != nil {
-        t.Fatalf("Did not expect error when required fields are present, got: %v", err)
-    }
+	cfg, err := Load[ReqConfig](WithEnv("APP_"))
+	if err != nil {
+		t.Fatalf("Did not expect error when required fields are present, got: %v", err)
+	}
 
-    if cfg.DB.Host != "localhost" || cfg.Port != 3000 {
-        t.Errorf("Unexpected values: DB.Host=%s Port=%d", cfg.DB.Host, cfg.Port)
-    }
+	if cfg.DB.Host != "localhost" || cfg.Port != 3000 {
+		t.Errorf("Unexpected values: DB.Host=%s Port=%d", cfg.DB.Host, cfg.Port)
+	}
+}
 
-    os.Unsetenv("APP_DB_HOST")
-    os.Unsetenv("APP_PORT")
+func unsetEnv(t *testing.T, key string) {
+	t.Helper()
+	t.Setenv(key, "")
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBindNestedFields(t *testing.T) {
+	type database struct {
+		Host string `config:"host" required:"true"`
+	}
+	type valueConfig struct {
+		DB database `config:"db"`
+	}
+	type pointerConfig struct {
+		DB *database `config:"db"`
+	}
+
+	for _, body := range []string{"{}", "db: null"} {
+		path := writeTestConfig(t, body)
+		if _, err := Load[valueConfig](WithFile(path)); err == nil || !strings.Contains(err.Error(), "missing required config key 'host'") {
+			t.Fatalf("loading %q with required host: %v", body, err)
+		}
+		if cfg, err := Load[pointerConfig](WithFile(path)); err != nil || cfg.DB != nil {
+			t.Fatalf("loading %q with optional DB: %+v, %v", body, cfg, err)
+		}
+	}
+	cfg, err := Load[pointerConfig](WithFile(writeTestConfig(t, "db: {host: example}")))
+	if err != nil || cfg.DB == nil || cfg.DB.Host != "example" {
+		t.Fatalf("loading into a nil DB pointer: %+v, %v", cfg, err)
+	}
+}
+
+func TestSecretTagOnNestedStruct(t *testing.T) {
+	type credentials struct {
+		Port  int    `config:"port"`
+		Token string `config:"token"`
+	}
+	type config struct {
+		DB    credentials  `config:"db" secret:"true"`
+		Admin *credentials `config:"admin" secret:"true"`
+	}
+
+	const token = "sample-secret"
+	cfg := config{DB: credentials{Token: token}, Admin: &credentials{Token: token}}
+	got, err := MaskedJSON(cfg)
+	if err != nil || got != `{"admin":"***","db":"***"}` {
+		t.Fatalf("masked configuration = %q, %v", got, err)
+	}
+	t.Setenv("REDACTION_DB_PORT", token)
+	err = New().FromEnv("REDACTION_").Bind(&cfg)
+	if err == nil || strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), "Port") {
+		t.Fatalf("secret field error = %v", err)
+	}
+}
+
+func TestLoadRejectsMultipleYAMLDocuments(t *testing.T) {
+	_, err := Load[TestConfig](WithFile(writeTestConfig(t, "port: 8080\n---\nport: 9090\n")))
+	if err == nil || !strings.Contains(err.Error(), "expected a single YAML document") {
+		t.Fatalf("loading multiple YAML documents: %v", err)
+	}
+}
+
+func TestBindReportsEtcdSetupError(t *testing.T) {
+	var cfg TestConfig
+	err := New().FromEtcd(nil, "/config", "", "").Bind(&cfg)
+	if err == nil || !strings.Contains(err.Error(), "creating etcd client") {
+		t.Fatalf("binding with invalid etcd setup: %v", err)
+	}
+}
+
+func writeTestConfig(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

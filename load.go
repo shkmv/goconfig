@@ -3,11 +3,12 @@ package goconfig
 // Load generic configuration into a struct.
 // example:
 //
-//	cfg := Load[Config](WithEnv("APP"))
+//	cfg, err := Load[Config](WithEnv("APP_"))
 func Load[T any](opts ...Option) (T, error) {
 	var zero T
 
 	cfg := New()
+	defer cfg.Close()
 	for _, opt := range opts {
 		opt(cfg)
 	}

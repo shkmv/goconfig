@@ -1,22 +1,8 @@
 # goconfig
 
-Simple, flexible, and secure configuration loader for Go.
-Load configurations from files, environment variables, and safely bind them into structs — with built-in secrets masking.
-Inspired by Rust crate `config`.
-
----
-
-## Features
-
-- [x] Load from YAML files and environment variables
-- [x] Load from .env files
-- [x] Merge multiple sources with priority
-- [x] Bind into strongly-typed structs using tags
-- [x] Minimalistic, clean API
-- [x] Mark required fields with `required:"true"`
-- [x] Mask sensitive fields for secure logging
-
----
+Load YAML, .env files, environment variables, and etcd keys into Go structs.
+Later sources override earlier ones. Use `config` tags to select keys,
+`required:"true"` to require them, and `secret:"true"` to mask them in logs.
 
 ## Installation
 
@@ -24,102 +10,117 @@ Inspired by Rust crate `config`.
 go get github.com/shkmv/goconfig
 ```
 
-## Usage
-
-### Builder
+## Builder
 
 ```go
 package main
 
 import (
-    "fmt"
+	"fmt"
+	"log"
 
-    "github.com/shkmv/goconfig"
+	"github.com/shkmv/goconfig"
 )
 
 type ServerConfig struct {
-    Port   int    `config:"port"`
-    DBHost string `config:"db.host"`
-    DBPass string `config:"db.pass"`
+	Port   int    `config:"port" required:"true"`
+	DBHost string `config:"db.host" required:"true"`
+	DBPass string `config:"db.pass" secret:"true"`
 }
 
 func main() {
-    var cfg ServerConfig
-    err := goconfig.New().
-        FromFile("server-config.yaml").
-        FromDotEnv(".env").
-        FromEnv("APP_").
-        Bind(&cfg)
-    if err != nil {
-        panic(err)
-    }
-}
-
-_ = cfg
-```
-
-### Required fields
-
-Add `required:"true"` to any field with a `config` tag to fail binding when the key is missing in all sources.
-
-```go
-type ServerConfig struct {
-    Port   int    `config:"port" required:"true"`
-    DBHost string `config:"db.host" required:"true"`
-    DBPass string `config:"db.pass"` // optional
+	var cfg ServerConfig
+	err := goconfig.New().
+		FromFile("server-config.yaml").
+		FromDotEnv(".env").
+		FromEnv("APP_").
+		Bind(&cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(cfg.Port)
 }
 ```
 
-###  Generics
+A YAML file contains one document. Dotted tags such as `db.host` address
+nested keys. Required children in nested struct values are checked even if
+their section is missing. A nested pointer whose section is absent or null
+is optional unless the field itself requires the key.
 
-### Secrets masking
-
-Mark sensitive fields with `secret:"true"` and use `MaskedJSON` (or `MaskedMap`) when logging configuration.
-
-```go
-type ServerConfig struct {
-    Port   int    `config:"port"`
-    DBHost string `config:"db.host"`
-    DBPass string `config:"db.pass" secret:"true"`
-}
-
-cfg, _ := goconfig.Load[ServerConfig](
-    goconfig.WithFile("server-config.yaml"),
-)
-
-safe, _ := goconfig.MaskedJSON(cfg)
-fmt.Printf("config: %s\n", safe) // db.pass is "***"
-```
+## Generics
 
 ```go
 package main
 
 import (
-    "fmt"
+	"fmt"
+	"log"
 
-    "github.com/shkmv/goconfig"
+	"github.com/shkmv/goconfig"
 )
 
 type ServerConfig struct {
-    Port   int    `config:"port"`
-    DBHost string `config:"db.host"`
-    DBPass string `config:"db.pass"`
+	Port int `config:"port" required:"true"`
 }
 
 func main() {
-cfg, err := goconfig.Load[ServerConfig](
-    goconfig.WithFile("server-config.yaml"),
-    goconfig.WithDotEnv(".env"),
-    goconfig.WithEnv("APP_"),
-)
-if err != nil {
-    panic(err)
+	cfg, err := goconfig.Load[ServerConfig](
+		goconfig.WithFile("server-config.yaml"),
+		goconfig.WithDotEnv(".env"),
+		goconfig.WithEnv("APP_"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(cfg.Port)
 }
-    
-_ = cfg
 ```
-### .env file format
 
-Simple KEY=VALUE lines are supported. Lines beginning with `#` are comments. Optional `export` is allowed. Inline comments after unescaped `#` are stripped. Quotes and a few escapes (\n, \t, \r, \\) are handled.
+## Secrets masking
 
-Keys are normalized like environment variables: underscores become dots and keys are lowercased. For example `DB_HOST=localhost` becomes `db.host`.
+Use `goconfig.MaskedJSON(cfg)` or `goconfig.MaskedMap(cfg)` when logging
+configuration. A field tagged `secret:"true"` becomes `"***"`. Tagging a
+nested struct or pointer masks that whole field.
+
+## .env format
+
+Put one `KEY=VALUE` assignment on each line. A leading `export` is optional.
+An unescaped `#` outside a quoted value starts a comment. Single and double
+quotes can enclose values, and the parser recognizes `\n`, `\t`, `\r`,
+`\#`, and `\\`.
+
+Like environment variables, .env keys are lowercased and underscores become
+dots. For example, `DB_HOST` becomes `db.host`. With `FromEnv("APP_")`,
+`APP_DB_HOST` becomes the same key.
+
+## etcd and live reload
+
+`FromEtcd` reads a directory prefix. For example, `/config/db/host` under
+`/config` becomes `db.host`. Authenticated endpoints require TLS. Close the
+builder when finished to release its etcd clients.
+
+`Bind` loads a single snapshot. For live reload, use `Watch` with a
+cancelable context and a callback that hands the new value to readers safely.
+It delivers the initial configuration before updates and returns any watch
+or validation error. A rejected update leaves the last published value in place.
+
+```go
+func watchConfig(ctx context.Context, current *atomic.Pointer[ServerConfig]) error {
+	cfg := goconfig.New().
+		FromEtcd([]string{"https://etcd.example.com:2379"}, "/config", "", "").
+		FromEnv("APP_")
+	defer cfg.Close()
+
+	return goconfig.Watch(ctx, cfg, func(next ServerConfig) {
+		current.Store(&next)
+	})
+}
+```
+
+The example uses `context` and `sync/atomic` from the standard library.
+Readers can use `current.Load()` after the initial value is published.
+
+## Tests
+
+Run `go test -race ./...`. If the `etcd` binary is on `PATH`, the integration
+test starts its own temporary server with a private Unix client socket.

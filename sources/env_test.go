@@ -1,13 +1,12 @@
 package sources
 
 import (
-	"os"
 	"testing"
 )
 
 func TestLoadSourceEnv(t *testing.T) {
-	os.Setenv("TEST_KEY", "value")
-	os.Setenv("TEST_KEY2", "value2")
+	t.Setenv("TEST_KEY", "value")
+	t.Setenv("TEST_KEY2", "value2")
 
 	envSrc := NewEnvSource("TEST_")
 	out, err := envSrc.Load()
@@ -25,20 +24,15 @@ func TestLoadSourceEnv(t *testing.T) {
 }
 
 func TestLoadSourceEnvWithNestedKeys(t *testing.T) {
-	os.Unsetenv("TEST_KEY")
-	os.Unsetenv("TEST_KEY2")
-
-	os.Setenv("APP_DB_HOST", "localhost")
-	os.Setenv("APP_DB_PORT", "5432")
-	os.Setenv("APP_PORT", "3000")
+	t.Setenv("APP_DB_HOST", "localhost")
+	t.Setenv("APP_DB_PORT", "5432")
+	t.Setenv("APP_PORT", "3000")
 
 	envSrc := NewEnvSource("APP_")
 	out, err := envSrc.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	t.Logf("out: %#v", out)
 
 	dbMap, ok := out["db"].(map[string]any)
 	if !ok {

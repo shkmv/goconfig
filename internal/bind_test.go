@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"encoding/json"
 	"math"
 	"reflect"
 	"strings"
@@ -162,15 +163,26 @@ func createTestField(value any) reflect.Value {
 	return instance.Field(0)
 }
 
-func TestAssing(t *testing.T) {
+func TestAssign(t *testing.T) {
 	testCases := []struct {
 		name        string
 		fieldType   reflect.Kind
 		initialVal  any // Value to create the field with
-		assignVal   any // Value to assign using assing
+		assignVal   any // Value to assign using assign
 		expectedVal any // Expected value after assignment
 		expectError bool
 	}{
+		{"Assign int64 from YAML int", reflect.Int64, int64(0), 60, int64(60), false},
+		{"Reject trailing integer input", reflect.Int, 0, "8080oops", nil, true},
+		{"Reject trailing float input", reflect.Float64, 0.0, "1.5oops", nil, true},
+		{"Reject fractional integer", reflect.Int, 0, 9.9, nil, true},
+		{"Reject out-of-range float", reflect.Int64, int64(0), 1e30, nil, true},
+		{"Reject out-of-range narrow int", reflect.Int8, int8(0), 128, nil, true},
+		{"Preserve etcd integer precision", reflect.Int64, int64(0), json.Number("9007199254740993"), int64(9007199254740993), false},
+		{"Preserve exact etcd decimal", reflect.Int64, int64(0), json.Number("9223372036854775807.0"), int64(math.MaxInt64), false},
+		{"Reject rounded etcd fraction", reflect.Int64, int64(0), json.Number("9007199254740993.1"), nil, true},
+		{"Accept integral etcd exponent", reflect.Int64, int64(0), json.Number("12e2"), int64(1200), false},
+		{"Reject tiny nonzero etcd fraction", reflect.Int64, int64(0), json.Number("1e-9999999"), nil, true},
 		{"Assign String", reflect.String, "", "test", "test", false},
 		{"Assign Int from Float64", reflect.Int, 0, 123.0, int64(123), false}, // Common case for JSON numbers
 		{"Assign Int64 from Float64", reflect.Int64, int64(0), 456.0, int64(456), false},
@@ -201,7 +213,7 @@ func TestAssing(t *testing.T) {
 				t.Skipf("Test setup issue: field kind mismatch for %s", tc.name)
 			}
 
-			err := assing(fieldVal, tc.assignVal)
+			err := assign(fieldVal, tc.assignVal)
 
 			if tc.expectError {
 				if err == nil {
@@ -247,15 +259,15 @@ func TestAssing(t *testing.T) {
 
 	t.Run("Invalid String to Int Conversion Error", func(t *testing.T) {
 		fieldVal := createTestField(0)
-		err := assing(fieldVal, "not-an-int")
+		err := assign(fieldVal, "not-an-int")
 		if err == nil {
-			t.Errorf("Expected assing to return an error for invalid string to int conversion, but it returned nil")
+			t.Errorf("Expected assign to return an error for invalid string to int conversion, but it returned nil")
 		} else {
 			expectedErrorSubstring := "cannot convert string"
 			if !strings.Contains(err.Error(), expectedErrorSubstring) {
 				t.Errorf("Expected error message to contain '%s', got '%s'", expectedErrorSubstring, err.Error())
 			}
-			t.Logf("Received expected error from assing: %v", err)
+			t.Logf("Received expected error from assign: %v", err)
 		}
 	})
 }

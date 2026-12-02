@@ -2,6 +2,7 @@ package sources
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"gopkg.in/yaml.v3"
@@ -19,16 +20,25 @@ func NewFileSource(path string) *FileSource {
 
 // Load loads the configuration from the file.
 func (f *FileSource) Load() (map[string]any, error) {
-	data, err := os.ReadFile(f.path)
+	file, err := os.Open(f.path)
 	if err != nil {
-		return nil, fmt.Errorf("reading file %s: %w", f.path, err)
+		return nil, fmt.Errorf("opening file %s: %w", f.path, err)
 	}
 
+	defer file.Close()
+	decoder := yaml.NewDecoder(file)
 	var out map[string]any
-	if err := yaml.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("unmarshaling YAML from %s: %w", f.path, err)
+	if err := decoder.Decode(&out); err == io.EOF {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("decoding YAML from %s: %w", f.path, err)
 	}
-
-	// TODO: validate
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return nil, fmt.Errorf("decoding YAML from %s: %w", f.path, err)
+		}
+		return nil, fmt.Errorf("expected a single YAML document in %s", f.path)
+	}
 	return out, nil
 }

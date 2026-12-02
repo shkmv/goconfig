@@ -1,9 +1,13 @@
 package internal
 
 import (
-    "fmt"
-    "reflect"
-    "strings"
+	"encoding/json"
+	"fmt"
+	"math"
+	"math/big"
+	"reflect"
+	"strconv"
+	"strings"
 )
 
 // Bind recursively binds data from a map to the fields of a target struct
@@ -13,68 +17,63 @@ func Bind(data map[string]any, target any) error {
 	if v.Kind() != reflect.Ptr || v.IsNil() {
 		return fmt.Errorf("target must be a non-nil pointer, got %T", target)
 	}
-
 	v = v.Elem()
 	if v.Kind() != reflect.Struct {
 		return fmt.Errorf("target pointer must point to a struct, got %s", v.Kind())
 	}
-	t := v.Type()
+	return bindFields(data, v, false)
+}
 
-    for i := range t.NumField() {
-        field := t.Field(i)
-        tag := field.Tag.Get("config")
-        if tag == "" || !field.IsExported() {
-            continue
-        }
-
-        // Check if the field is marked as required via `required:"true"` tag
-        isRequired := isTruthy(field.Tag.Get("required"))
-
-        keys := strings.Split(tag, ".")
-        val, ok := lookup(data, keys)
-        if !ok {
-            if isRequired {
-                return fmt.Errorf("missing required config key '%s' for field %s", tag, field.Name)
-            }
-            continue
-        }
-
-		fieldVal := v.Field(i)
-		if !fieldVal.CanSet() {
+func bindFields(data map[string]any, v reflect.Value, secret bool) error {
+	for i := range v.NumField() {
+		field := v.Type().Field(i)
+		tag := field.Tag.Get("config")
+		if tag == "" || !field.IsExported() {
 			continue
 		}
 
-		if fieldVal.Kind() == reflect.Struct {
-            if subData, ok := val.(map[string]any); ok {
-                if !fieldVal.CanAddr() {
-                    return fmt.Errorf("cannot get address of field %s to bind nested struct", field.Name)
-                }
-                if err := Bind(subData, fieldVal.Addr().Interface()); err != nil {
-                    return fmt.Errorf("error binding nested struct field %s: %w", field.Name, err)
-                }
-            } else if val != nil {
-                return fmt.Errorf("type mismatch for field %s: expected map[string]any for nested struct, got %T", field.Name, val)
-            }
-        } else if fieldVal.Kind() == reflect.Ptr && fieldVal.Elem().Kind() == reflect.Struct {
-            if subData, ok := val.(map[string]any); ok {
-                if fieldVal.IsNil() {
-                    newStruct := reflect.New(fieldVal.Type().Elem())
-                    fieldVal.Set(newStruct)
-                }
-                if err := Bind(subData, fieldVal.Interface()); err != nil {
-                    return fmt.Errorf("error binding nested pointer field %s: %w", field.Name, err)
-                }
-            } else if val != nil {
-                return fmt.Errorf("type mismatch for pointer field %s: expected map[string]any for nested struct pointer, got %T", field.Name, val)
-            }
-        } else {
-            if err := assing(fieldVal, val); err != nil {
-                return fmt.Errorf("error assigning value to field %s: %w", field.Name, err)
-            }
-        }
-    }
+		value, found := lookup(data, strings.Split(tag, "."))
+		required := isTruthy(field.Tag.Get("required"))
+		if !found && required {
+			return fmt.Errorf("missing required config key '%s' for field %s", tag, field.Name)
+		}
+		fv := v.Field(i)
+		sensitive := secret || isTruthy(field.Tag.Get("secret"))
+		if fv.Kind() == reflect.Struct || fv.Kind() == reflect.Ptr && fv.Type().Elem().Kind() == reflect.Struct {
+			if value == nil && fv.Kind() == reflect.Ptr {
+				continue
+			}
+			nested, ok := value.(map[string]any)
+			if !ok && value != nil {
+				return fmt.Errorf("type mismatch for field %s: expected map[string]any for nested struct, got %T", field.Name, value)
+			}
+			if fv.Kind() == reflect.Ptr {
+				if fv.IsNil() {
+					ptr := reflect.New(fv.Type().Elem())
+					if err := bindFields(nested, ptr.Elem(), sensitive); err != nil {
+						return fmt.Errorf("binding nested field %s: %w", field.Name, err)
+					}
+					fv.Set(ptr)
+					continue
+				}
+				fv = fv.Elem()
+			}
+			if err := bindFields(nested, fv, sensitive); err != nil {
+				return fmt.Errorf("binding nested field %s: %w", field.Name, err)
+			}
+			continue
+		}
 
-    return nil
+		if found {
+			if err := assign(fv, value); err != nil {
+				if sensitive {
+					return fmt.Errorf("invalid value for secret field %s (expected %s)", field.Name, fv.Type())
+				}
+				return fmt.Errorf("error assigning value to field %s: %w", field.Name, err)
+			}
+		}
+	}
+	return nil
 }
 
 func lookup(data map[string]any, keys []string) (any, bool) {
@@ -98,156 +97,130 @@ func lookup(data map[string]any, keys []string) (any, bool) {
 	return nil, false
 }
 
-// assing assigns a value to a reflect.Value field, handling basic type conversions.
-func assing(fieldVal reflect.Value, val any) error {
-	if val == nil {
-		// Cannot assign nil directly unless it's a pointer, slice, map, etc.
-		switch fieldVal.Kind() {
+func assign(field reflect.Value, value any) error {
+	if value == nil {
+		switch field.Kind() {
 		case reflect.Ptr, reflect.Interface, reflect.Slice, reflect.Map, reflect.Chan, reflect.Func:
-			if fieldVal.IsNil() {
+			if field.IsNil() {
 				return nil
 			}
-			return fmt.Errorf("cannot assign nil to non-nil field %s", fieldVal.Type())
-		default:
-			return fmt.Errorf("cannot assign nil to field %s of kind %s", fieldVal.Type(), fieldVal.Kind())
 		}
-		// TODO: Implement support for setting nil for nilable types if this feature will be needed.
-		// zeroValue := reflect.Zero(fieldVal.Type())
-		// fieldVal.Set(zeroValue)
-		// return nil
+		return fmt.Errorf("cannot assign nil to field of type %s", field.Type())
 	}
 
-	if strVal, ok := val.(string); ok {
-		switch fieldVal.Kind() {
-		case reflect.String:
-			fieldVal.SetString(strVal)
-			return nil
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			var intVal int64
-			if _, err := fmt.Sscanf(strVal, "%d", &intVal); err != nil {
-				return fmt.Errorf("cannot convert string '%s' to int: %w", strVal, err)
-			}
-			if fieldVal.OverflowInt(intVal) {
-				return fmt.Errorf("integer overflow assigning %d to %s", intVal, fieldVal.Type())
-			}
-			fieldVal.SetInt(intVal)
-			return nil
-		case reflect.Float32, reflect.Float64:
-			var floatVal float64
-			if _, err := fmt.Sscanf(strVal, "%f", &floatVal); err != nil {
-				return fmt.Errorf("cannot convert string '%s' to float: %w", strVal, err)
-			}
-			if fieldVal.Kind() == reflect.Float32 && fieldVal.OverflowFloat(floatVal) {
-				return fmt.Errorf("float32 overflow assigning %f", floatVal)
-			}
-			fieldVal.SetFloat(floatVal)
-			return nil
-		case reflect.Bool:
-			switch strVal {
-			case "true", "1", "yes", "y":
-				fieldVal.SetBool(true)
-			case "false", "0", "no", "n":
-				fieldVal.SetBool(false)
-			default:
-				return fmt.Errorf("cannot convert string '%s' to bool", strVal)
-			}
-			return nil
-		}
-	}
-
-	valValue := reflect.ValueOf(val)
-
-	if fieldVal.Kind() != valValue.Kind() {
-		// Allow assigning float64 (common from JSON/YAML) to int types
-		// These type combinations are allowed for conversion
-		if (fieldVal.Kind() != reflect.Int && fieldVal.Kind() != reflect.Int8 && fieldVal.Kind() != reflect.Int16 && fieldVal.Kind() != reflect.Int32 && fieldVal.Kind() != reflect.Int64 || valValue.Kind() != reflect.Float64) &&
-			(fieldVal.Kind() != reflect.Float32 && fieldVal.Kind() != reflect.Float64 || (valValue.Kind() != reflect.Float64 && valValue.Kind() != reflect.Float32)) &&
-			(fieldVal.Kind() != reflect.String || valValue.Kind() != reflect.String) &&
-			(fieldVal.Kind() != reflect.Bool || valValue.Kind() != reflect.Bool) {
-			return fmt.Errorf("type mismatch: cannot assign %T to field of type %s", val, fieldVal.Type())
-		}
-	}
-
-	switch fieldVal.Kind() {
+	input := reflect.ValueOf(value)
+	number, isJSONNumber := value.(json.Number)
+	switch field.Kind() {
 	case reflect.String:
-		if s, ok := val.(string); ok {
-			fieldVal.SetString(s)
-		} else {
-			return fmt.Errorf("value for string field is not a string: %T", val)
+		if input.Kind() == reflect.String && !isJSONNumber {
+			field.SetString(input.String())
+			return nil
 		}
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		// Handle potential float64 input from map[string]any (JSON)
-		switch v := val.(type) {
-		case float64:
-			if fieldVal.OverflowInt(int64(v)) {
-				return fmt.Errorf("integer overflow assigning %f to %s", v, fieldVal.Type())
-			}
-			fieldVal.SetInt(int64(v))
-		case int64:
-			if fieldVal.OverflowInt(v) {
-				return fmt.Errorf("integer overflow assigning %d to %s", v, fieldVal.Type())
-			}
-			fieldVal.SetInt(v)
-		case int:
-			if fieldVal.OverflowInt(int64(v)) {
-				return fmt.Errorf("integer overflow assigning %d to %s", v, fieldVal.Type())
-			}
-			fieldVal.SetInt(int64(v))
-		default:
-			return fmt.Errorf("value for integer field is not a number: %T", val)
-		}
-	case reflect.Float32, reflect.Float64:
-		var f64 float64
-		var ok bool
-		if f64, ok = val.(float64); !ok {
-			// Try int conversion if not float64
-			var i int
-			if i, ok = val.(int); ok {
-				f64 = float64(i)
+		var n int64
+		switch input.Kind() {
+		case reflect.String:
+			var err error
+			if isJSONNumber {
+				n, err = jsonInteger(number)
 			} else {
-				var i64 int64
-				if i64, ok = val.(int64); ok {
-					f64 = float64(i64)
-				} else {
-					return fmt.Errorf("value for float field is not a number: %T", val)
-				}
+				n, err = strconv.ParseInt(strings.TrimSpace(input.String()), 10, 64)
 			}
-		}
-		if fieldVal.Kind() == reflect.Float32 && fieldVal.OverflowFloat(f64) {
-			return fmt.Errorf("float32 overflow assigning %f", f64)
-		}
-		fieldVal.SetFloat(f64)
-
-	case reflect.Bool:
-		switch v := val.(type) {
-		case bool:
-			fieldVal.SetBool(v)
-		case string:
-			sLower := strings.ToLower(v)
-			switch sLower {
-			case "true", "1", "yes", "y":
-				fieldVal.SetBool(true)
-			case "false", "0", "no", "n":
-				fieldVal.SetBool(false)
-			default:
-				return fmt.Errorf("cannot convert string '%s' to bool", v)
+			if err != nil {
+				return fmt.Errorf("cannot convert string to int: %w", err)
 			}
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			n = input.Int()
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			if input.Uint() > math.MaxInt64 {
+				return fmt.Errorf("integer overflow assigning %d to %s", input.Uint(), field.Type())
+			}
+			n = int64(input.Uint())
+		case reflect.Float32, reflect.Float64:
+			f := input.Float()
+			limit := math.Ldexp(1, field.Type().Bits()-1)
+			if math.Trunc(f) != f || f < -limit || f >= limit {
+				return fmt.Errorf("cannot assign %v to %s", f, field.Type())
+			}
+			n = int64(f)
 		default:
-			return fmt.Errorf("value for bool field is not a bool or string: %T", val)
+			return fmt.Errorf("type mismatch: cannot assign %T to %s", value, field.Type())
 		}
-	default:
-		return fmt.Errorf("unsupported type %s in assing function", fieldVal.Type())
+		if field.OverflowInt(n) {
+			return fmt.Errorf("integer overflow assigning %d to %s", n, field.Type())
+		}
+		field.SetInt(n)
+		return nil
+	case reflect.Float32, reflect.Float64:
+		var n float64
+		switch input.Kind() {
+		case reflect.String:
+			var err error
+			n, err = strconv.ParseFloat(strings.TrimSpace(input.String()), field.Type().Bits())
+			if err != nil {
+				return fmt.Errorf("cannot convert string to float: %w", err)
+			}
+		case reflect.Float32, reflect.Float64:
+			n = input.Float()
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			n = float64(input.Int())
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			n = float64(input.Uint())
+		default:
+			return fmt.Errorf("type mismatch: cannot assign %T to %s", value, field.Type())
+		}
+		if field.OverflowFloat(n) {
+			return fmt.Errorf("float overflow assigning %v to %s", n, field.Type())
+		}
+		field.SetFloat(n)
+		return nil
+	case reflect.Bool:
+		if input.Kind() == reflect.Bool {
+			field.SetBool(input.Bool())
+			return nil
+		}
+		if input.Kind() == reflect.String && !isJSONNumber {
+			switch input.String() {
+			case "true", "1", "yes", "y":
+				field.SetBool(true)
+				return nil
+			case "false", "0", "no", "n":
+				field.SetBool(false)
+				return nil
+			}
+			return fmt.Errorf("cannot convert string '%s' to bool", input.String())
+		}
 	}
-	return nil
+	return fmt.Errorf("type mismatch: cannot assign %T to %s", value, field.Type())
+}
+
+func jsonInteger(number json.Number) (int64, error) {
+	if n, err := number.Int64(); err == nil {
+		return n, nil
+	}
+	// Filter out extreme exponents before doing exact arithmetic.
+	approx, err := number.Float64()
+	if err == nil && approx == 0 {
+		mantissa, _, _ := strings.Cut(strings.ToLower(number.String()), "e")
+		if strings.Trim(mantissa, "-.0") == "" {
+			return 0, nil
+		}
+	}
+	if err == nil && approx != 0 {
+		if n, ok := new(big.Rat).SetString(number.String()); ok && n.IsInt() && n.Num().IsInt64() {
+			return n.Num().Int64(), nil
+		}
+	}
+	return 0, fmt.Errorf("%s is not an in-range integer", number)
 }
 
 // isTruthy returns true if the provided string represents a truthy value.
 // Accepts: "true", "1", "yes", "y", "on" (case-insensitive).
 func isTruthy(s string) bool {
-    switch strings.ToLower(strings.TrimSpace(s)) {
-    case "true", "1", "yes", "y", "on":
-        return true
-    default:
-        return false
-    }
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "true", "1", "yes", "y", "on":
+		return true
+	default:
+		return false
+	}
 }
